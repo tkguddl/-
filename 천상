@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"
+    />
+    <title>천상열차분야지도 AR (별빛정원)</title>
+    <meta name="theme-color" content="#000000" />
+    <style>
+      html, body { height: 100%; margin: 0; background: #000; color: #fff; font-family: ui-sans-serif, system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", Roboto, "Segoe UI", Arial; }
+      #app { position: fixed; inset: 0; overflow: hidden; }
+      video#camera { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); /* mirror to feel like window */ }
+      .overlay { position: absolute; inset: 0; pointer-events: none; }
+      .hud { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px; display: grid; gap: 8px; background: linear-gradient(180deg, transparent, rgba(0,0,0,.6)); }
+      .pill { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; background: rgba(255,255,255,.08); backdrop-filter: blur(6px); font-size: 12px; }
+      .btn { position: absolute; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at center, rgba(0,0,0,.2), rgba(0,0,0,.8)); color: #fff; cursor: pointer; user-select: none; }
+      .btn.hidden { display: none; }
+      .cta { display: inline-flex; align-items: center; gap: 10px; padding: 14px 18px; border-radius: 999px; background: #ffffff10; border: 1px solid #ffffff30; box-shadow: 0 6px 24px rgba(0,0,0,.4); }
+      .hint { text-align: center; font-size: 14px; opacity: .9; }
+      .badge { font-size: 10px; opacity: .7; }
+      .status { position: absolute; top: env(safe-area-inset-top); left: 0; right: 0; padding: 10px 14px; display: flex; justify-content: space-between; gap: 8px; font-size: 12px; background: linear-gradient(180deg, rgba(0,0,0,.7), transparent); }
+      .lock { position: absolute; top: 50%; left: 50%; width: 2px; height: 40px; background: #ffffff60; transform: translate(-50%, -50%); }
+      .cross { position: absolute; top: 50%; left: 50%; width: 24px; height: 24px; transform: translate(-50%, -50%); }
+      .cross::before, .cross::after { content: ""; position: absolute; background: #ffffff80; }
+      .cross::before { width: 24px; height: 1px; top: 50%; left: 0; }
+      .cross::after { height: 24px; width: 1px; left: 50%; top: 0; }
+      .legend { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); writing-mode: vertical-rl; font-size: 12px; opacity: .65; }
+      .gate { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; background: #000; }
+      .gate.hidden { display: none; }
+      .dialog { max-width: 560px; text-align: center; display: grid; gap: 14px; }
+      .dialog h1 { font-weight: 700; margin: 0; font-size: 20px; }
+      .dialog p { margin: 0; opacity: .9; }
+      .dialog button { justify-self: center; background: #fff; color: #000; border: none; border-radius: 999px; padding: 12px 18px; font-weight: 600; cursor: pointer; }
+      .watermark { position: absolute; bottom: 8px; right: 12px; font-size: 10px; opacity: .5; }
+      .bunyajido { position: absolute; inset: 0; opacity: 0; transition: opacity .6s ease; pointer-events: none; }
+      .bunyajido.visible { opacity: .85; }
+      .compass { position: absolute; top: 12px; left: 12px; width: 90px; height: 90px; border-radius: 50%; border: 1px solid #ffffff40; display: grid; place-items: center; font-size: 10px; opacity: .8; }
+      .compass .needle { position: absolute; width: 1px; height: 40%; top: 10%; background: #fff; transform-origin: 50% 90%; }
+      .toast { position: absolute; left: 50%; bottom: 18%; transform: translateX(-50%); background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.25); padding: 10px 12px; border-radius: 12px; font-size: 12px; backdrop-filter: blur(6px); }
+      a.link { color: #8cd3ff; text-decoration: none; }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div id="gate" class="gate">
+        <div class="dialog">
+          <h1>천상열차분야지도 AR</h1>
+          <p>허용을 누르면 카메라와 방향 센서를 사용해 밤하늘 위로 지도를 겹쳐 보여줍니다.<br/>iOS는 "모션 & 방향" 권한 요청이 한 번 더 나타날 수 있어요.</p>
+          <button id="startBtn" type="button">시작하기</button>
+          <p class="badge">QR로 이 페이지에 접속하면 자동 실행됩니다.</p>
+        </div>
+      </div>
+
+      <video id="camera" playsinline autoplay muted></video>
+      <canvas id="stars" class="overlay"></canvas>
+      <!-- 투명 PNG/SVG를 올려서 하늘에 겹칠 그래픽: 임시 데모는 Canvas로 대체 -->
+      <img id="bunyajido" class="bunyajido overlay" alt="천상열차분야지도 오버레이" />
+
+      <div class="status">
+        <div id="statusText">준비 중…</div>
+        <div id="geoText">위치 확인 중…</div>
+      </div>
+
+      <div class="overlay">
+        <div class="compass"><div class="needle" id="needle"></div>방위</div>
+        <div class="legend">고개를 들어 밤하늘을 비춰보세요</div>
+        <div class="cross"></div>
+        <div class="lock"></div>
+      </div>
+
+      <div id="hud" class="hud">
+        <div class="pill" id="tiltHint">폰을 위로 들어 올려 보세요 (고도 <span id="elev">0</span>°)</div>
+        <div class="pill">경주 · 별빛정원 전용 데모</div>
+      </div>
+
+      <div id="toast" class="toast" style="display:none;"></div>
+
+      <div class="watermark">© Demo for Soosung | Cheomseongdae Starlight Garden</div>
+
+      <div id="tapToStart" class="btn hidden">
+        <div class="cta">탭하여 시작</div>
+        <div class="hint">카메라/센서 권한이 필요합니다</div>
+      </div>
+    </div>
+
+    <script>
+      // === 설정 영역 (필수 커스터마이즈) ===
+      // 1) 별빛정원(첨성대 옆) 좌표를 입력하세요 (구글맵에서 복사)
+      const TARGET_LAT = 35.83485;   // TODO: 정확한 위도
+      const TARGET_LNG = 129.21941;  // TODO: 정확한 경도
+      const GEOFENCE_M = 250;        // 허용 반경(미터)
+
+      // 2) 천상열차분야지도 투명 PNG/SVG 경로를 입력하세요 (서버에 업로드 후 URL)
+      const BUNYAJIDO_IMAGE_URL = ""; // 예: "/assets/bunyajido_overlay.png"
+
+      // 3) 오버레이가 나타나는 조건: 고도각, 조도(선택)
+      const MIN_ELEVATION_DEG = 35; // 폰을 위로 든 정도(고도각)가 이 값 이상일 때 오버레이 노출
+
+      // === 내부 상태 ===
+      const els = {
+        gate: document.getElementById('gate'),
+        startBtn: document.getElementById('startBtn'),
+        video: document.getElementById('camera'),
+        statusText: document.getElementById('statusText'),
+        geoText: document.getElementById('geoText'),
+        elev: document.getElementById('elev'),
+        bunyajido: document.getElementById('bunyajido'),
+        needle: document.getElementById('needle'),
+        toast: document.getElementById('toast'),
+        tap: document.getElementById('tapToStart'),
+        stars: document.getElementById('stars'),
+        tiltHint: document.getElementById('tiltHint'),
+      };
+
+      // 별 배경(간단한 점들) 캔버스
+      const starCtx = els.stars.getContext('2d');
+
+      function showToast(msg, timeout=1800){
+        els.toast.textContent = msg;
+        els.toast.style.display = 'block';
+        setTimeout(()=> els.toast.style.display = 'none', timeout);
+      }
+
+      // 지오펜스 체크
+      let currentPos = null;
+      function distanceMeters(lat1,lng1,lat2,lng2){
+        const R=6371000, toRad = d=> d*Math.PI/180;
+        const dLat = toRad(lat2-lat1);
+        const dLng = toRad(lng2-lng1);
+        const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLng/2)**2;
+        return 2*R*Math.asin(Math.sqrt(a));
+      }
+
+      function checkGeofence(){
+        if(!currentPos) return false;
+        const d = distanceMeters(currentPos.coords.latitude, currentPos.coords.longitude, TARGET_LAT, TARGET_LNG);
+        const ok = d <= GEOFENCE_M;
+        els.geoText.textContent = ok ? `현장 반경 ${GEOFENCE_M}m 내 (±${d.toFixed(0)}m)` : `현장 밖 (~${d.toFixed(0)}m)`;
+        return ok;
+      }
+
+      function requestGeo(){
+        if(!('geolocation' in navigator)){
+          els.geoText.textContent = '위치 미지원';
+          return;
+        }
+        navigator.geolocation.watchPosition(pos=>{
+          currentPos = pos;
+          checkGeofence();
+        }, err=>{
+          els.geoText.textContent = '위치 거부됨';
+        }, { enableHighAccuracy:true, maximumAge: 2000, timeout: 10000 });
+      }
+
+      // 카메라 준비
+      async function startCamera(){
+        try{
+          const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio:false });
+          els.video.srcObject = stream;
+        }catch(e){
+          els.statusText.textContent = '카메라 접근 실패';
+          els.tap.classList.remove('hidden');
+          console.error(e);
+        }
+      }
+
+      // iOS 모션 권한(필요 시)
+      async function requestMotionPermission(){
+        const anyDeviceMotion = window.DeviceMotionEvent || window.DeviceOrientationEvent;
+        if(!anyDeviceMotion){ return true; }
+        // iOS 13+
+        if(typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function'){
+          try{
+            const res = await DeviceMotionEvent.requestPermission();
+            return res === 'granted';
+          }catch(e){ return false; }
+        }
+        return true; // 안드로이드 등
+      }
+
+      // 방향/기울기 처리
+      let heading = 0, elevation = 0;
+      function onOrient(e){
+        // alpha: 0~360(자이로 방위), beta: 상하 기울기, gamma: 좌우
+        const a = e.alpha || 0, b = e.beta || 0, g = e.gamma || 0;
+        heading = a; // 단순 처리 (정확도는 디바이스/브라우저에 따라 상이)
+        elevation = Math.max(0, Math.min(90, (b - Math.abs(g)/2))); // 대략적인 고도각 근사치
+        els.elev.textContent = elevation.toFixed(0);
+        els.needle.style.transform = `rotate(${heading}deg)`;
+        updateOverlay();
+      }
+
+      function updateOverlay(){
+        const visible = elevation >= MIN_ELEVATION_DEG && checkGeofence();
+        els.bunyajido.classList.toggle('visible', visible);
+        els.tiltHint.style.opacity = visible ? .3 : 1;
+        // 오버레이 회전: 방위 보정(북=0, 동=90)
+        els.bunyajido.style.transform = `rotate(${heading}deg)`;
+      }
+
+      // 간단 별점 배경(하늘 느낌)
+      function drawStars(){
+        const w = els.stars.width = window.innerWidth;
+        const h = els.stars.height = window.innerHeight;
+        starCtx.clearRect(0,0,w,h);
+        for(let i=0;i<120;i++){
+          const x = Math.random()*w;
+          const y = Math.random()*h*0.7; // 상단에 몰리게
+          const r = Math.random()*1.2;
+          const a = 0.5 + Math.random()*0.5;
+          starCtx.fillStyle = `rgba(255,255,255,${a})`;
+          starCtx.beginPath();
+          starCtx.arc(x,y,r,0,Math.PI*2);
+          starCtx.fill();
+        }
+      }
+
+      function loadOverlay(){
+        if(BUNYAJIDO_IMAGE_URL){ els.bunyajido.src = BUNYAJIDO_IMAGE_URL; return; }
+        // 샘플: 캔버스 이미지를 dataURL로 만들어 임시 오버레이 생성
+        const c = document.createElement('canvas');
+        c.width = 1200; c.height = 1200;
+        const ctx = c.getContext('2d');
+        ctx.clearRect(0,0,c.width,c.height);
+        ctx.strokeStyle = 'rgba(173,216,230,.9)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(600,600,540,0,Math.PI*2); ctx.stroke();
+        ctx.font = '48px sans-serif'; ctx.fillStyle = 'rgba(255,255,255,.9)';
+        ctx.textAlign = 'center';
+        ctx.fillText('천상열차분야지도', 600, 620);
+        ctx.font = '28px sans-serif'; ctx.fillText('Demo Overlay', 600, 660);
+        els.bunyajido.src = c.toDataURL('image/png');
+      }
+
+      // 이벤트 바인딩 & 시작
+      async function boot(){
+        drawStars();
+        loadOverlay();
+        requestGeo();
+        const ok = await requestMotionPermission();
+        await startCamera();
+        if(!ok){ showToast('모션/방향 센서 허용 필요'); }
+        window.addEventListener('deviceorientation', onOrient, true);
+        els.gate.classList.add('hidden');
+        els.statusText.textContent = '실행 중';
+      }
+
+      els.startBtn.addEventListener('click', boot);
+      window.addEventListener('resize', drawStars);
+
+      // 수동 재시작 버튼 (권한 거부 시)
+      els.tap.addEventListener('click', boot);
+    </script>
+  </body>
+</html>
